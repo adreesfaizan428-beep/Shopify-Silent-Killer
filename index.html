@@ -1,0 +1,982 @@
+import { useState, useEffect, useRef } from "react";
+
+const SCAN_STAGES = [
+  { label: "Analyzing Layout", icon: "⬡", detail: "Parsing DOM structure & visual hierarchy" },
+  { label: "Checking Load Speed", icon: "◎", detail: "Auditing Core Web Vitals & asset sizes" },
+  { label: "Evaluating Copywriting", icon: "◈", detail: "Scanning CTAs, headlines & trust signals" },
+  { label: "Flagging Conversion Risks", icon: "◆", detail: "Cross-referencing 340+ CRO heuristics" },
+];
+
+const ISSUES = [
+  {
+    id: 1,
+    severity: "critical",
+    category: "Mobile UX",
+    title: "Add-to-Cart Button Hidden on Mobile",
+    description:
+      "Your primary CTA is obscured below the fold on 375px viewports. 68% of your traffic is mobile — this alone could be suppressing conversion by 2–4%.",
+    impact: "High",
+    effort: "Low",
+    defaultFix:
+      "Pin the Add-to-Cart button as a sticky footer bar on mobile (position: fixed; bottom: 0). Ensure it clears the safe-area-inset-bottom on iOS. Use a contrasting background (#34d399 or brand color) to make it unmissable.",
+    metric: "-3.2% CVR",
+    tag: "Above the Fold",
+  },
+  {
+    id: 2,
+    severity: "critical",
+    category: "Performance",
+    title: "Hero Image Uncompressed (4.8 MB)",
+    description:
+      "The homepage hero asset is a 4800×3200 JPEG at 4.8 MB. This is causing a 6.2s LCP on 4G connections, directly triggering Google's 'Poor' CWV threshold.",
+    impact: "High",
+    effort: "Low",
+    defaultFix:
+      "Convert to WebP/AVIF, resize to max 1440×900 (or use srcset), and compress to under 120 KB. Use Shopify's built-in CDN image transformation: append ?width=1440&format=webp to the image URL. Expected LCP improvement: ~4.1s.",
+    metric: "6.2s LCP",
+    tag: "Core Web Vitals",
+  },
+  {
+    id: 3,
+    severity: "warning",
+    category: "Copywriting",
+    title: "No Social Proof Near Checkout CTA",
+    description:
+      "Your product page CTA section contains zero trust signals — no review count, star rating, or purchase activity. Competitor stores in your niche average 3.1 trust signals within 80px of the buy button.",
+    impact: "Medium",
+    effort: "Low",
+    defaultFix:
+      "Add a compact trust bar directly above the ATC button: ★★★★★ 4.8 (2,341 reviews) · Free returns · Ships in 24h. Pull live review count from your Judge.me or Loox integration. A/B test shows +1.7% conversion lift on average for this pattern.",
+    metric: "+1.7% CVR potential",
+    tag: "Trust Signals",
+  },
+];
+
+const severityConfig = {
+  critical: { color: "#ff4d6d", bg: "rgba(255,77,109,0.08)", border: "rgba(255,77,109,0.25)", label: "CRITICAL" },
+  warning: { color: "#fbbf24", bg: "rgba(251,191,36,0.08)", border: "rgba(251,191,36,0.25)", label: "WARNING" },
+};
+
+function ScoreRing({ score, size = 72 }) {
+  const r = (size - 10) / 2;
+  const circ = 2 * Math.PI * r;
+  const dash = (score / 100) * circ;
+  return (
+    <svg width={size} height={size} style={{ transform: "rotate(-90deg)" }}>
+      <circle cx={size / 2} cy={size / 2} r={r} fill="none" stroke="rgba(255,255,255,0.06)" strokeWidth="5" />
+      <circle
+        cx={size / 2}
+        cy={size / 2}
+        r={r}
+        fill="none"
+        stroke="#34d399"
+        strokeWidth="5"
+        strokeDasharray={`${dash} ${circ}`}
+        strokeLinecap="round"
+        style={{ filter: "drop-shadow(0 0 6px #34d399)" }}
+      />
+    </svg>
+  );
+}
+
+function IssueCard({ issue, index }) {
+  const [fixText, setFixText] = useState(issue.defaultFix);
+  const [copied, setCopied] = useState(false);
+  const [expanded, setExpanded] = useState(index === 0);
+  const cfg = severityConfig[issue.severity];
+
+  const handleCopy = () => {
+    navigator.clipboard?.writeText(fixText);
+    setCopied(true);
+    setTimeout(() => setCopied(false), 2000);
+  };
+
+  return (
+    <div
+      style={{
+        background: "rgba(255,255,255,0.03)",
+        border: `1px solid ${expanded ? cfg.border : "rgba(255,255,255,0.07)"}`,
+        borderRadius: "16px",
+        overflow: "hidden",
+        transition: "border-color 0.3s",
+        animationDelay: `${index * 0.15}s`,
+        animation: "slideUp 0.5s both",
+      }}
+    >
+      {/* Header */}
+      <div
+        style={{ padding: "20px 24px", cursor: "pointer", display: "flex", gap: "16px", alignItems: "flex-start" }}
+        onClick={() => setExpanded((e) => !e)}
+      >
+        <div
+          style={{
+            width: "8px",
+            height: "8px",
+            borderRadius: "50%",
+            background: cfg.color,
+            marginTop: "6px",
+            flexShrink: 0,
+            boxShadow: `0 0 8px ${cfg.color}`,
+          }}
+        />
+        <div style={{ flex: 1, minWidth: 0 }}>
+          <div style={{ display: "flex", alignItems: "center", gap: "10px", flexWrap: "wrap", marginBottom: "4px" }}>
+            <span
+              style={{
+                fontSize: "10px",
+                fontWeight: "700",
+                letterSpacing: "0.1em",
+                color: cfg.color,
+                fontFamily: "monospace",
+              }}
+            >
+              {cfg.label}
+            </span>
+            <span
+              style={{
+                fontSize: "10px",
+                color: "rgba(255,255,255,0.35)",
+                background: "rgba(255,255,255,0.06)",
+                padding: "2px 8px",
+                borderRadius: "4px",
+              }}
+            >
+              {issue.category}
+            </span>
+            <span
+              style={{
+                fontSize: "10px",
+                color: "rgba(52,211,153,0.7)",
+                background: "rgba(52,211,153,0.08)",
+                padding: "2px 8px",
+                borderRadius: "4px",
+              }}
+            >
+              {issue.tag}
+            </span>
+          </div>
+          <h3
+            style={{
+              fontSize: "15px",
+              fontWeight: "600",
+              color: "#f0f4f8",
+              margin: 0,
+              fontFamily: "'DM Sans', sans-serif",
+            }}
+          >
+            {issue.title}
+          </h3>
+        </div>
+        <div style={{ display: "flex", alignItems: "center", gap: "12px", flexShrink: 0 }}>
+          <span style={{ fontSize: "12px", color: cfg.color, fontWeight: "600" }}>{issue.metric}</span>
+          <span
+            style={{
+              color: "rgba(255,255,255,0.3)",
+              fontSize: "18px",
+              transform: expanded ? "rotate(180deg)" : "rotate(0)",
+              transition: "transform 0.3s",
+              lineHeight: 1,
+            }}
+          >
+            ⌄
+          </span>
+        </div>
+      </div>
+
+      {/* Expanded */}
+      {expanded && (
+        <div style={{ padding: "0 24px 24px", borderTop: "1px solid rgba(255,255,255,0.05)" }}>
+          <p
+            style={{
+              fontSize: "13.5px",
+              color: "rgba(255,255,255,0.55)",
+              lineHeight: "1.7",
+              margin: "16px 0",
+              fontFamily: "'DM Sans', sans-serif",
+            }}
+          >
+            {issue.description}
+          </p>
+
+          {/* Meta pills */}
+          <div style={{ display: "flex", gap: "8px", marginBottom: "16px", flexWrap: "wrap" }}>
+            {[
+              { label: "Impact", value: issue.impact, color: issue.impact === "High" ? "#ff4d6d" : "#fbbf24" },
+              { label: "Effort", value: issue.effort, color: issue.effort === "Low" ? "#34d399" : "#fbbf24" },
+            ].map((m) => (
+              <div
+                key={m.label}
+                style={{
+                  display: "flex",
+                  gap: "6px",
+                  background: "rgba(255,255,255,0.04)",
+                  border: "1px solid rgba(255,255,255,0.08)",
+                  borderRadius: "8px",
+                  padding: "6px 12px",
+                  fontSize: "12px",
+                }}
+              >
+                <span style={{ color: "rgba(255,255,255,0.35)" }}>{m.label}:</span>
+                <span style={{ color: m.color, fontWeight: "600" }}>{m.value}</span>
+              </div>
+            ))}
+          </div>
+
+          {/* Editable fix */}
+          <div
+            style={{
+              background: "rgba(52,211,153,0.05)",
+              border: "1px solid rgba(52,211,153,0.15)",
+              borderRadius: "10px",
+              overflow: "hidden",
+            }}
+          >
+            <div
+              style={{
+                display: "flex",
+                justifyContent: "space-between",
+                alignItems: "center",
+                padding: "10px 14px",
+                borderBottom: "1px solid rgba(52,211,153,0.1)",
+              }}
+            >
+              <span
+                style={{
+                  fontSize: "11px",
+                  color: "#34d399",
+                  fontWeight: "700",
+                  letterSpacing: "0.08em",
+                  fontFamily: "monospace",
+                }}
+              >
+                ◈ AI-SUGGESTED FIX — EDITABLE
+              </span>
+              <button
+                onClick={handleCopy}
+                style={{
+                  background: copied ? "rgba(52,211,153,0.2)" : "rgba(52,211,153,0.1)",
+                  border: "1px solid rgba(52,211,153,0.3)",
+                  borderRadius: "6px",
+                  color: "#34d399",
+                  fontSize: "11px",
+                  padding: "4px 10px",
+                  cursor: "pointer",
+                  fontFamily: "monospace",
+                  transition: "all 0.2s",
+                }}
+              >
+                {copied ? "✓ Copied" : "Copy"}
+              </button>
+            </div>
+            <textarea
+              value={fixText}
+              onChange={(e) => setFixText(e.target.value)}
+              style={{
+                width: "100%",
+                background: "transparent",
+                border: "none",
+                color: "rgba(255,255,255,0.75)",
+                fontSize: "13px",
+                lineHeight: "1.75",
+                padding: "14px",
+                resize: "vertical",
+                minHeight: "100px",
+                outline: "none",
+                fontFamily: "'DM Sans', sans-serif",
+                boxSizing: "border-box",
+              }}
+            />
+          </div>
+        </div>
+      )}
+    </div>
+  );
+}
+
+export default function CROAuditor() {
+  const [url, setUrl] = useState("");
+  const [phase, setPhase] = useState("idle"); // idle | scanning | results
+  const [scanStep, setScanStep] = useState(0);
+  const [scanProgress, setScanProgress] = useState(0);
+  const [glowPulse, setGlowPulse] = useState(false);
+  const intervalRef = useRef(null);
+
+  const startScan = () => {
+    if (!url.trim()) {
+      setGlowPulse(true);
+      setTimeout(() => setGlowPulse(false), 600);
+      return;
+    }
+    setPhase("scanning");
+    setScanStep(0);
+    setScanProgress(0);
+
+    let step = 0;
+    let progress = 0;
+    const totalDuration = 5000;
+    const stepDuration = totalDuration / SCAN_STAGES.length;
+
+    intervalRef.current = setInterval(() => {
+      progress += 1;
+      setScanProgress(progress);
+      const newStep = Math.min(Math.floor((progress / 100) * SCAN_STAGES.length), SCAN_STAGES.length - 1);
+      if (newStep !== step) {
+        step = newStep;
+        setScanStep(newStep);
+      }
+      if (progress >= 100) {
+        clearInterval(intervalRef.current);
+        setTimeout(() => setPhase("results"), 300);
+      }
+    }, totalDuration / 100);
+  };
+
+  useEffect(() => () => clearInterval(intervalRef.current), []);
+
+  const handleKeyDown = (e) => {
+    if (e.key === "Enter") startScan();
+  };
+
+  const reset = () => {
+    setPhase("idle");
+    setScanStep(0);
+    setScanProgress(0);
+    setUrl("");
+  };
+
+  return (
+    <div
+      style={{
+        minHeight: "100vh",
+        background: "#0b0c10",
+        fontFamily: "'DM Sans', sans-serif",
+        color: "#f0f4f8",
+        overflowX: "hidden",
+      }}
+    >
+      <style>{`
+        @import url('https://fonts.googleapis.com/css2?family=DM+Sans:wght@300;400;500;600;700&family=Syne:wght@600;700;800&display=swap');
+        
+        * { box-sizing: border-box; margin: 0; padding: 0; }
+        
+        ::-webkit-scrollbar { width: 4px; }
+        ::-webkit-scrollbar-track { background: #0b0c10; }
+        ::-webkit-scrollbar-thumb { background: rgba(52,211,153,0.3); border-radius: 2px; }
+
+        @keyframes slideUp {
+          from { opacity: 0; transform: translateY(20px); }
+          to { opacity: 1; transform: translateY(0); }
+        }
+        @keyframes fadeIn {
+          from { opacity: 0; } to { opacity: 1; }
+        }
+        @keyframes scanPulse {
+          0%, 100% { opacity: 0.4; }
+          50% { opacity: 1; }
+        }
+        @keyframes rotate {
+          from { transform: rotate(0deg); }
+          to { transform: rotate(360deg); }
+        }
+        @keyframes shimmer {
+          0% { background-position: -200% center; }
+          100% { background-position: 200% center; }
+        }
+        @keyframes gridScan {
+          0% { top: 0; opacity: 0.6; }
+          100% { top: 100%; opacity: 0; }
+        }
+        @keyframes blink {
+          0%, 100% { opacity: 1; } 50% { opacity: 0; }
+        }
+        @keyframes shake {
+          0%, 100% { transform: translateX(0); }
+          20% { transform: translateX(-4px); }
+          40% { transform: translateX(4px); }
+          60% { transform: translateX(-4px); }
+          80% { transform: translateX(4px); }
+        }
+        .shake { animation: shake 0.4s ease; }
+
+        .scan-bar-fill {
+          background: linear-gradient(90deg, #34d399, #6ee7b7, #34d399);
+          background-size: 200% auto;
+          animation: shimmer 1.5s linear infinite;
+        }
+        
+        .neon-btn {
+          position: relative;
+          overflow: hidden;
+          transition: all 0.2s;
+        }
+        .neon-btn:hover {
+          transform: translateY(-1px);
+          box-shadow: 0 0 30px rgba(52,211,153,0.5), 0 0 60px rgba(52,211,153,0.2) !important;
+        }
+        .neon-btn:active { transform: translateY(0); }
+        .neon-btn::after {
+          content: '';
+          position: absolute;
+          inset: 0;
+          background: linear-gradient(135deg, rgba(255,255,255,0.15) 0%, transparent 60%);
+          pointer-events: none;
+        }
+
+        .url-input:focus {
+          border-color: rgba(52,211,153,0.5) !important;
+          box-shadow: 0 0 0 3px rgba(52,211,153,0.1), inset 0 1px 2px rgba(0,0,0,0.3) !important;
+        }
+
+        .metric-card:hover {
+          border-color: rgba(52,211,153,0.2) !important;
+          transform: translateY(-2px);
+        }
+      `}</style>
+
+      {/* Ambient BG */}
+      <div
+        style={{
+          position: "fixed",
+          inset: 0,
+          pointerEvents: "none",
+          zIndex: 0,
+          overflow: "hidden",
+        }}
+      >
+        <div
+          style={{
+            position: "absolute",
+            top: "-20%",
+            left: "-10%",
+            width: "60vw",
+            height: "60vw",
+            borderRadius: "50%",
+            background: "radial-gradient(circle, rgba(52,211,153,0.04) 0%, transparent 70%)",
+          }}
+        />
+        <div
+          style={{
+            position: "absolute",
+            bottom: "-20%",
+            right: "-10%",
+            width: "50vw",
+            height: "50vw",
+            borderRadius: "50%",
+            background: "radial-gradient(circle, rgba(52,211,153,0.03) 0%, transparent 70%)",
+          }}
+        />
+        {/* Subtle grid */}
+        <div
+          style={{
+            position: "absolute",
+            inset: 0,
+            backgroundImage:
+              "linear-gradient(rgba(52,211,153,0.025) 1px, transparent 1px), linear-gradient(90deg, rgba(52,211,153,0.025) 1px, transparent 1px)",
+            backgroundSize: "48px 48px",
+          }}
+        />
+      </div>
+
+      <div style={{ position: "relative", zIndex: 1, maxWidth: "860px", margin: "0 auto", padding: "0 24px 80px" }}>
+        {/* Header */}
+        <div
+          style={{
+            padding: "48px 0 40px",
+            animation: "slideUp 0.6s both",
+          }}
+        >
+          <div style={{ display: "flex", alignItems: "center", gap: "12px", marginBottom: "20px" }}>
+            <div
+              style={{
+                width: "32px",
+                height: "32px",
+                background: "linear-gradient(135deg, #34d399, #059669)",
+                borderRadius: "8px",
+                display: "flex",
+                alignItems: "center",
+                justifyContent: "center",
+                fontSize: "14px",
+                boxShadow: "0 0 20px rgba(52,211,153,0.3)",
+              }}
+            >
+              ◆
+            </div>
+            <span
+              style={{
+                fontSize: "12px",
+                fontWeight: "700",
+                letterSpacing: "0.15em",
+                color: "#34d399",
+                fontFamily: "monospace",
+              }}
+            >
+              SHOPIFY CRO INTELLIGENCE
+            </span>
+          </div>
+          <h1
+            style={{
+              fontFamily: "'Syne', sans-serif",
+              fontSize: "clamp(32px, 5vw, 52px)",
+              fontWeight: "800",
+              lineHeight: "1.1",
+              letterSpacing: "-0.02em",
+              background: "linear-gradient(135deg, #f0f4f8 0%, rgba(240,244,248,0.6) 100%)",
+              WebkitBackgroundClip: "text",
+              WebkitTextFillColor: "transparent",
+              marginBottom: "14px",
+            }}
+          >
+            AI Store Auditor
+          </h1>
+          <p
+            style={{
+              fontSize: "15px",
+              color: "rgba(255,255,255,0.4)",
+              lineHeight: "1.6",
+              maxWidth: "480px",
+              fontWeight: "400",
+            }}
+          >
+            Paste any Shopify store URL. Our AI audits layout, performance, copy, and conversion signals — in seconds.
+          </p>
+        </div>
+
+        {/* Input Section */}
+        <div
+          style={{
+            background: "rgba(255,255,255,0.03)",
+            backdropFilter: "blur(20px)",
+            border: `1px solid ${glowPulse ? "rgba(255,77,109,0.4)" : "rgba(255,255,255,0.08)"}`,
+            borderRadius: "20px",
+            padding: "24px",
+            marginBottom: "32px",
+            boxShadow: glowPulse ? "0 0 0 3px rgba(255,77,109,0.15)" : "0 8px 32px rgba(0,0,0,0.3)",
+            transition: "all 0.3s",
+            animation: "slideUp 0.6s 0.1s both",
+          }}
+        >
+          <div style={{ display: "flex", gap: "12px", flexWrap: "wrap" }}>
+            <div style={{ flex: 1, minWidth: "200px", position: "relative" }}>
+              <div
+                style={{
+                  position: "absolute",
+                  left: "16px",
+                  top: "50%",
+                  transform: "translateY(-50%)",
+                  color: "rgba(255,255,255,0.2)",
+                  fontSize: "15px",
+                  pointerEvents: "none",
+                }}
+              >
+                ⬡
+              </div>
+              <input
+                className="url-input"
+                type="text"
+                value={url}
+                onChange={(e) => setUrl(e.target.value)}
+                onKeyDown={handleKeyDown}
+                placeholder="https://yourstore.myshopify.com"
+                disabled={phase === "scanning"}
+                style={{
+                  width: "100%",
+                  background: "rgba(255,255,255,0.04)",
+                  border: "1px solid rgba(255,255,255,0.1)",
+                  borderRadius: "12px",
+                  padding: "14px 16px 14px 42px",
+                  color: "#f0f4f8",
+                  fontSize: "14px",
+                  outline: "none",
+                  fontFamily: "'DM Sans', sans-serif",
+                  transition: "all 0.2s",
+                  opacity: phase === "scanning" ? 0.5 : 1,
+                }}
+              />
+            </div>
+            <button
+              className="neon-btn"
+              onClick={phase === "results" ? reset : startScan}
+              style={{
+                background:
+                  phase === "results"
+                    ? "rgba(255,255,255,0.06)"
+                    : "linear-gradient(135deg, #34d399 0%, #059669 100%)",
+                border: phase === "results" ? "1px solid rgba(255,255,255,0.12)" : "none",
+                borderRadius: "12px",
+                color: phase === "results" ? "rgba(255,255,255,0.6)" : "#0b0c10",
+                fontSize: "13px",
+                fontWeight: "700",
+                padding: "14px 24px",
+                cursor: "pointer",
+                whiteSpace: "nowrap",
+                letterSpacing: "0.05em",
+                boxShadow: phase === "results" ? "none" : "0 0 20px rgba(52,211,153,0.35)",
+                fontFamily: "'DM Sans', sans-serif",
+                transition: "all 0.3s",
+              }}
+            >
+              {phase === "scanning" ? (
+                <span style={{ display: "flex", alignItems: "center", gap: "8px" }}>
+                  <span
+                    style={{
+                      display: "inline-block",
+                      width: "12px",
+                      height: "12px",
+                      border: "2px solid rgba(11,12,16,0.3)",
+                      borderTopColor: "#0b0c10",
+                      borderRadius: "50%",
+                      animation: "rotate 0.7s linear infinite",
+                    }}
+                  />
+                  Scanning…
+                </span>
+              ) : phase === "results" ? (
+                "← New Audit"
+              ) : (
+                "Run Audit →"
+              )}
+            </button>
+          </div>
+        </div>
+
+        {/* SCANNING */}
+        {phase === "scanning" && (
+          <div style={{ animation: "fadeIn 0.4s both" }}>
+            {/* Progress Bar */}
+            <div
+              style={{
+                background: "rgba(255,255,255,0.04)",
+                borderRadius: "4px",
+                height: "3px",
+                marginBottom: "32px",
+                overflow: "hidden",
+              }}
+            >
+              <div
+                className="scan-bar-fill"
+                style={{
+                  height: "100%",
+                  width: `${scanProgress}%`,
+                  borderRadius: "4px",
+                  transition: "width 0.1s linear",
+                  boxShadow: "0 0 10px rgba(52,211,153,0.8)",
+                }}
+              />
+            </div>
+
+            {/* Stage List */}
+            <div style={{ display: "flex", flexDirection: "column", gap: "12px" }}>
+              {SCAN_STAGES.map((stage, i) => {
+                const isActive = i === scanStep;
+                const isDone = i < scanStep;
+                return (
+                  <div
+                    key={i}
+                    style={{
+                      display: "flex",
+                      alignItems: "center",
+                      gap: "16px",
+                      padding: "18px 22px",
+                      background: isActive
+                        ? "rgba(52,211,153,0.06)"
+                        : isDone
+                        ? "rgba(255,255,255,0.02)"
+                        : "rgba(255,255,255,0.01)",
+                      border: `1px solid ${
+                        isActive
+                          ? "rgba(52,211,153,0.2)"
+                          : isDone
+                          ? "rgba(52,211,153,0.08)"
+                          : "rgba(255,255,255,0.04)"
+                      }`,
+                      borderRadius: "14px",
+                      transition: "all 0.4s",
+                    }}
+                  >
+                    <div
+                      style={{
+                        width: "36px",
+                        height: "36px",
+                        borderRadius: "10px",
+                        background: isDone
+                          ? "rgba(52,211,153,0.15)"
+                          : isActive
+                          ? "rgba(52,211,153,0.1)"
+                          : "rgba(255,255,255,0.03)",
+                        border: `1px solid ${
+                          isDone || isActive ? "rgba(52,211,153,0.3)" : "rgba(255,255,255,0.06)"
+                        }`,
+                        display: "flex",
+                        alignItems: "center",
+                        justifyContent: "center",
+                        fontSize: "16px",
+                        color: isDone || isActive ? "#34d399" : "rgba(255,255,255,0.2)",
+                        flexShrink: 0,
+                        animation: isActive ? "scanPulse 1s ease-in-out infinite" : "none",
+                      }}
+                    >
+                      {isDone ? "✓" : stage.icon}
+                    </div>
+                    <div style={{ flex: 1 }}>
+                      <div
+                        style={{
+                          fontSize: "14px",
+                          fontWeight: "600",
+                          color: isDone ? "rgba(255,255,255,0.5)" : isActive ? "#f0f4f8" : "rgba(255,255,255,0.25)",
+                          marginBottom: "3px",
+                          transition: "color 0.3s",
+                        }}
+                      >
+                        {stage.label}
+                      </div>
+                      {isActive && (
+                        <div
+                          style={{
+                            fontSize: "12px",
+                            color: "rgba(52,211,153,0.7)",
+                            fontFamily: "monospace",
+                            animation: "fadeIn 0.3s both",
+                          }}
+                        >
+                          {stage.detail}
+                          <span style={{ animation: "blink 1s step-end infinite" }}>_</span>
+                        </div>
+                      )}
+                    </div>
+                    {isActive && (
+                      <div
+                        style={{
+                          width: "20px",
+                          height: "20px",
+                          border: "2px solid rgba(52,211,153,0.3)",
+                          borderTopColor: "#34d399",
+                          borderRadius: "50%",
+                          animation: "rotate 0.8s linear infinite",
+                          flexShrink: 0,
+                        }}
+                      />
+                    )}
+                    {isDone && (
+                      <div
+                        style={{
+                          fontSize: "12px",
+                          color: "#34d399",
+                          fontFamily: "monospace",
+                          flexShrink: 0,
+                        }}
+                      >
+                        done
+                      </div>
+                    )}
+                  </div>
+                );
+              })}
+            </div>
+          </div>
+        )}
+
+        {/* RESULTS */}
+        {phase === "results" && (
+          <div style={{ animation: "fadeIn 0.5s both" }}>
+            {/* Score Overview */}
+            <div
+              style={{
+                display: "grid",
+                gridTemplateColumns: "auto 1fr",
+                gap: "24px",
+                background: "rgba(255,255,255,0.025)",
+                border: "1px solid rgba(255,255,255,0.07)",
+                borderRadius: "20px",
+                padding: "28px",
+                marginBottom: "24px",
+                alignItems: "center",
+                animation: "slideUp 0.5s both",
+              }}
+            >
+              <div style={{ position: "relative", width: "72px", height: "72px" }}>
+                <ScoreRing score={42} />
+                <div
+                  style={{
+                    position: "absolute",
+                    inset: 0,
+                    display: "flex",
+                    alignItems: "center",
+                    justifyContent: "center",
+                    flexDirection: "column",
+                  }}
+                >
+                  <span
+                    style={{
+                      fontFamily: "'Syne', sans-serif",
+                      fontSize: "18px",
+                      fontWeight: "800",
+                      color: "#34d399",
+                      lineHeight: 1,
+                    }}
+                  >
+                    42
+                  </span>
+                </div>
+              </div>
+              <div>
+                <div
+                  style={{
+                    display: "flex",
+                    alignItems: "baseline",
+                    gap: "10px",
+                    marginBottom: "6px",
+                    flexWrap: "wrap",
+                  }}
+                >
+                  <h2
+                    style={{
+                      fontFamily: "'Syne', sans-serif",
+                      fontSize: "20px",
+                      fontWeight: "700",
+                      color: "#f0f4f8",
+                    }}
+                  >
+                    CRO Score: 42 / 100
+                  </h2>
+                  <span
+                    style={{
+                      fontSize: "11px",
+                      fontWeight: "700",
+                      letterSpacing: "0.1em",
+                      color: "#ff4d6d",
+                      background: "rgba(255,77,109,0.1)",
+                      padding: "3px 8px",
+                      borderRadius: "6px",
+                      fontFamily: "monospace",
+                    }}
+                  >
+                    NEEDS WORK
+                  </span>
+                </div>
+                <p style={{ fontSize: "13.5px", color: "rgba(255,255,255,0.4)", lineHeight: "1.5" }}>
+                  Audited {url || "store.myshopify.com"} · {ISSUES.length} issues found · Est. revenue impact: <span style={{ color: "#fbbf24" }}>+12–18% CVR</span> if resolved
+                </p>
+              </div>
+            </div>
+
+            {/* Metrics Row */}
+            <div
+              style={{
+                display: "grid",
+                gridTemplateColumns: "repeat(auto-fit, minmax(140px, 1fr))",
+                gap: "12px",
+                marginBottom: "28px",
+              }}
+            >
+              {[
+                { label: "LCP", value: "6.2s", sub: "Target < 2.5s", bad: true },
+                { label: "Mobile Score", value: "34 / 100", sub: "Critical", bad: true },
+                { label: "Trust Signals", value: "1 / 5", sub: "Below average", bad: true },
+                { label: "CTA Visibility", value: "Poor", sub: "2 issues", bad: true },
+              ].map((m, i) => (
+                <div
+                  key={i}
+                  className="metric-card"
+                  style={{
+                    background: "rgba(255,255,255,0.025)",
+                    border: "1px solid rgba(255,255,255,0.06)",
+                    borderRadius: "14px",
+                    padding: "18px 16px",
+                    transition: "all 0.25s",
+                    animation: `slideUp 0.5s ${0.05 * i}s both`,
+                    cursor: "default",
+                  }}
+                >
+                  <div style={{ fontSize: "11px", color: "rgba(255,255,255,0.35)", marginBottom: "6px", letterSpacing: "0.05em" }}>
+                    {m.label}
+                  </div>
+                  <div
+                    style={{
+                      fontFamily: "'Syne', sans-serif",
+                      fontSize: "18px",
+                      fontWeight: "700",
+                      color: m.bad ? "#ff4d6d" : "#34d399",
+                      marginBottom: "4px",
+                    }}
+                  >
+                    {m.value}
+                  </div>
+                  <div style={{ fontSize: "11px", color: "rgba(255,255,255,0.25)" }}>{m.sub}</div>
+                </div>
+              ))}
+            </div>
+
+            {/* Issues */}
+            <div style={{ marginBottom: "16px", display: "flex", alignItems: "center", justifyContent: "space-between" }}>
+              <h3
+                style={{
+                  fontFamily: "'Syne', sans-serif",
+                  fontSize: "16px",
+                  fontWeight: "700",
+                  color: "#f0f4f8",
+                  letterSpacing: "-0.01em",
+                }}
+              >
+                Issues Found
+              </h3>
+              <span style={{ fontSize: "12px", color: "rgba(255,255,255,0.3)" }}>
+                {ISSUES.filter((i) => i.severity === "critical").length} critical · {ISSUES.filter((i) => i.severity === "warning").length} warning
+              </span>
+            </div>
+            <div style={{ display: "flex", flexDirection: "column", gap: "12px" }}>
+              {ISSUES.map((issue, i) => (
+                <IssueCard key={issue.id} issue={issue} index={i} />
+              ))}
+            </div>
+
+            {/* Footer note */}
+            <div
+              style={{
+                marginTop: "32px",
+                padding: "16px 20px",
+                background: "rgba(52,211,153,0.04)",
+                border: "1px solid rgba(52,211,153,0.1)",
+                borderRadius: "12px",
+                display: "flex",
+                alignItems: "flex-start",
+                gap: "12px",
+                animation: "slideUp 0.5s 0.5s both",
+              }}
+            >
+              <span style={{ color: "#34d399", fontSize: "16px", flexShrink: 0 }}>◈</span>
+              <p style={{ fontSize: "12.5px", color: "rgba(255,255,255,0.35)", lineHeight: "1.6" }}>
+                AI fix suggestions are editable — click any fix box to customize before handing off to your developer. Resolving all 3 issues is estimated to recover{" "}
+                <span style={{ color: "#34d399" }}>12–18% conversion rate</span> based on benchmarks from 4,200+ Shopify stores.
+              </p>
+            </div>
+          </div>
+        )}
+
+        {/* Idle empty state hint */}
+        {phase === "idle" && (
+          <div
+            style={{
+              textAlign: "center",
+              padding: "60px 20px",
+              animation: "fadeIn 0.8s 0.3s both",
+              opacity: 0,
+            }}
+          >
+            <div
+              style={{
+                display: "inline-flex",
+                alignItems: "center",
+                gap: "8px",
+                fontSize: "12px",
+                color: "rgba(255,255,255,0.2)",
+                fontFamily: "monospace",
+              }}
+            >
+              <span style={{ animation: "blink 2s step-end infinite" }}>▸</span> Enter a URL above to begin your free audit
+            </div>
+          </div>
+        )}
+      </div>
+    </div>
+  );
+}
